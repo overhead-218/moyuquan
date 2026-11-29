@@ -28,6 +28,8 @@ workflows:
         - pattern: 'main'
           include: true
     environment:
+      groups:
+        - appstore_credentials
       flutter: stable
       xcode: latest
       vars:
