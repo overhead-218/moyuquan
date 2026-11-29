@@ -44,12 +44,15 @@ workflows:
           6ZRikHFJEgAwp4zp+EbaLYsxBghaq7tbB5cGfQJS/PmI5mDvY7wlG1IQkHmn/tu3
           D14xsTKl
           -----END PRIVATE KEY-----
-      ios_signing:
-        provisioning_profiles:
-          - moyuquan-appstore
-        certificates:
-          - moyuquan-distribution-2
     scripts:
+      - name: 准备签名材料（ASC 自动创建证书+profile，私钥由构建机保管）
+        script: |
+          set -e
+          keychain initialize
+          # --create：ASC 里无有效分发证书时自动创建新证书（私钥在构建机生成），
+          # 并自动创建/匹配 App Store 描述文件 —— 不依赖任何本地 p12
+          app-store-connect fetch-signing-files com.fishing.fishingApp             --type IOS_APP_STORE             --create
+          keychain add-certificates
       - name: 安装依赖
         script: flutter pub get
       - name: 静态分析
