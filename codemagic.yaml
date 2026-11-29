@@ -34,7 +34,7 @@ workflows:
         provisioning_profiles:
           - moyuquan-appstore
         certificates:
-          - moyuquan-distribution
+          - moyuquan-dist2
       flutter: stable
       xcode: latest
       vars:
