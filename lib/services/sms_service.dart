@@ -54,7 +54,7 @@ class SmsService {
   ///  已做的保护（避免 mock 阶段被刷/泄露）：
   ///   - 登录页的「测试验证码」提示条改为仅 debug 构建显示，release 包不再外显假码；
   ///   - 验证码改用 Random.secure()，不再用时间戳取模（可预测且同毫秒会撞码）。
-  static const bool _isMockMode = true;
+  static const bool _isMockMode = false;
 
   /// 界面用来判断是否显示「测试验证码」提示条。
   ///
