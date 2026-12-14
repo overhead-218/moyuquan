@@ -101,7 +101,7 @@ const RDB_BASE = (process.env.RDB_BASE || '').replace(/\/+$/, '');
 const RDB_KEY = process.env.RDB_KEY || '';
 const CODE_PEPPER = process.env.CODE_PEPPER || '';
 
-const CODE_TTL_MIN = 10; // 验证码有效期（分钟）
+const CODE_TTL_MIN = 30; // 验证码有效期（分钟）——运营商对新签名投递延迟可达 20 分钟，10 分钟来不及输入
 const RESEND_SECONDS = 60; // 同号重发最小间隔（秒）
 const MAX_PER_DAY = 10; // 单号每日发送上限（阿里云流控为 10 条/天，对齐其上限）
 const MAX_VERIFY_FAILS = 5; // 单条码最大错误次数
