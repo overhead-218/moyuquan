@@ -4,5 +4,9 @@
   "description": "摸鱼圈短信验证码云函数（send / verify / ping）",
   "main": "index.js",
   "private": true,
-  "license": "UNLICENSED"
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@alicloud/dysmsapi20170525": "^5.1.0",
+    "@alicloud/openapi-client": "^0.4.15"
+  }
 }

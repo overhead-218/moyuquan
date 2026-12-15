@@ -79,6 +79,8 @@ const ALIYUN_SK = process.env.ALIYUN_ACCESS_KEY_SECRET || '';
 const ALIYUN_SIGN_NAME = process.env.ALIYUN_SMS_SIGN_NAME || '';
 const ALIYUN_SCHEME_NAME = process.env.ALIYUN_SMS_SCHEME_NAME || '';
 const ALIYUN_TEMPLATE_CODE = process.env.ALIYUN_SMS_TEMPLATE_CODE || '';
+const ALIYUN_SMS_SIGN = process.env.ALIYUN_SMS_SIGN || '恒创联众';
+const ALIYUN_SMS_TEMPLATE = process.env.ALIYUN_SMS_TEMPLATE || '100001';
 const ALIYUN_REGION = process.env.ALIYUN_SMS_REGION || 'ap-southeast-1';
 const ALIYUN_HOST = 'dypnsapi.aliyuncs.com';
 const ALIYUN_VERSION = '2017-05-25';
@@ -318,7 +320,8 @@ async function callSendSms(phone, code) {
   const canonicalRequest = [
     'POST',
     '/',
-    '',
+    isQuery ? body : '',
+
     canonicalHeaders,
     signedHeaders,
     sha256hex(payload),
@@ -380,16 +383,24 @@ async function callSendSms(phone, code) {
 }
 
 // ─────────────────────────────────────────────
+// 阿里云短信认证 + 普通短信（官方 JS SDK，自动签名）
+const Dysmsapi = require('@alicloud/dysmsapi20170525');
+const OpenApiClient = require('@alicloud/openapi-client').default || require('@alicloud/openapi-client');
+const dysmsClient = new Dysmsapi.default({
+  accessKeyId: ALIYUN_AK,
+  accessKeySecret: ALIYUN_SK,
+  endpoint: 'dysmsapi.aliyuncs.com',
+});
 // 阿里云短信认证：SendSmsVerifyCode / CheckSmsVerifyCode
 // 签名：ACS3-HMAC-SHA256（阿里云 API 3.0），零依赖手写
 // ─────────────────────────────────────────────
 
 /** 阿里云 API 3.0 签名：ACS3-HMAC-SHA256 */
-function aliyunSign(action, body, host) {
+function aliyunSign(action, body, host, headersOverride, isQuery) {
   const HOST = host || ALIYUN_HOST;
   const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const nonce = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
-  const payload = JSON.stringify(body);
+  const payload = isQuery ? '' : JSON.stringify(body);
   const contentSha256 = sha256hex(payload);
 
   // 参与签名的头：host + x-acs-* ，按字典序
@@ -427,10 +438,10 @@ function aliyunSign(action, body, host) {
     'Signature=' + signature;
 
   return {
-    url: 'https://' + HOST + '/',
+    url: 'https://' + HOST + '/' + (isQuery ? '?' + body : ''),
     headers: {
       Authorization: authorization,
-      'Content-Type': 'application/json',
+      'Content-Type': (headersOverride && headersOverride['Content-Type']) || 'application/json',
       'x-acs-action': action,
       'x-acs-content-sha256': contentSha256,
       'x-acs-date': timestamp,
@@ -443,10 +454,18 @@ function aliyunSign(action, body, host) {
 
 /** 调阿里云 OpenAPI，返回解析后的 body（失败抛错，err.aliyunCode 带错误码） */
 async function aliyunCall(action, body, host) {
-  const signed = aliyunSign(action, body, host);
+  const useQuery = host === 'dysmsapi.aliyuncs.com'; // RPC 风格 API：参数放 URL query（字典序），body 空
+  const enc = (s) => encodeURIComponent(String(s == null ? '' : s)).replace(/%20/g, '+');
+  let signed;
+  if (useQuery) {
+    const sortedQ = Object.keys(body).sort().map((k) => enc(k) + '=' + enc(body[k])).join('&');
+    signed = aliyunSign(action, sortedQ, host, null, true);
+  } else {
+    signed = aliyunSign(action, body, host);
+  }
   const r = await httpsRequest(
     'POST',
-    signed.url,
+    useQuery ? signed.url : signed.url,
     signed.headers,
     signed.payload,
   );
@@ -480,19 +499,30 @@ async function aliyunCall(action, body, host) {
  * DuplicatePolicy=1 → 覆盖处理，同号重发时旧码自动失效（防重放）。
  * Interval=60 → 与我们自己的 60 秒重发间隔对齐，双保险。
  */
-async function aliyunSendCode(phone, code) {
-  // ⚠️ 12-15 改版：弃用 SendSmsVerifyCode（##code## 占位符模式下阿里云自己生成码，
-  //    响应 VerifyCode 与短信实际印出的码不同步——实测朋友收到 866090 而库里是另一个，
-  //    导致所有真码校验失败）。
-  //    改用普通短信 SendSms：我们生成码 → 明文进模板参数 → 短信里印的就是落库的码，完全可控。
-  //    签名/模板用阿里云短信服务的「恒创联众 / 100001」（12-13 实测受理成功）。
-  await aliyunCall('SendSms', {
-    PhoneNumbers: phone,
-    SignName: '恒创联众',
-    TemplateCode: '100001',
-    TemplateParam: JSON.stringify({ code: code, min: String(CODE_TTL_MIN) }),
+async function aliyunSendCode(phone) {
+  // 12-15 终版：SendSmsVerifyCode（##code## 占位符，阿里云生成并保管码）
+  // + ReturnVerifyCode:true 让响应返回明文码 → handleSend 用【响应码】落库。
+  //    旧实现落库用 genCode() 的 HMAC，而短信里印的是阿里云生成的码 —— 两码不同导致所有真码校验失败。
+  const data = await aliyunCall('SendSmsVerifyCode', {
+    PhoneNumber: phone,
+    CountryCode: '86',
+    ...(ALIYUN_SCHEME_NAME ? { SchemeName: ALIYUN_SCHEME_NAME } : {}),
+    SignName: ALIYUN_SIGN_NAME,
+    TemplateCode: ALIYUN_TEMPLATE_CODE,
+    TemplateParam: JSON.stringify({ code: '##code##', min: String(CODE_TTL_MIN) }),
+    CodeLength: 6,
+    CodeType: 1,
+    ValidTime: CODE_TTL_MIN * 60,
+    DuplicatePolicy: 1,
+    Interval: RESEND_SECONDS,
+    ReturnVerifyCode: true,
     OutId: 'moyuquan-' + Date.now(),
-  }, 'dysmsapi.aliyuncs.com');
+  });
+  const respCode = data && data.Model && data.Model.VerifyCode;
+  if (!respCode) {
+    throw new Error('ALIYUN_NO_VERIFY_CODE: 响应未返回验证码（Model.VerifyCode 缺失）');
+  }
+  return String(respCode);
 }
 
 /**
@@ -558,10 +588,11 @@ async function handleSend(phone) {
   }
 
   if (SMS_PROVIDER === 'aliyun') {
-    // 阿里云通道：码自己生成、明文经短信下发，库存 HMAC（表 anon 可读，不落明文）。
-    const code = genCode();
+    // 阿里云通道：SendSmsVerifyCode 让阿里云生成码并下发短信，
+    // 返回的 VerifyCode（=短信里印的码）落库存 HMAC。
+    let respCode;
     try {
-      await aliyunSendCode(phone, code);
+      respCode = await aliyunSendCode(phone);
     } catch (e) {
       return fail(502, {
         ok: false,
@@ -571,7 +602,7 @@ async function handleSend(phone) {
         message: e.message,
       });
     }
-    await rdbInsert({ phone: phone, code: hashCode(phone, code), used: false, attempts: 0 });
+    await rdbInsert({ phone: phone, code: hashCode(phone, respCode), used: false, attempts: 0 });
     return ok({ ok: true, provider: 'aliyun' });
   }
 
