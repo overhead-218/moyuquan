@@ -385,7 +385,8 @@ async function callSendSms(phone, code) {
 // ─────────────────────────────────────────────
 
 /** 阿里云 API 3.0 签名：ACS3-HMAC-SHA256 */
-function aliyunSign(action, body) {
+function aliyunSign(action, body, host) {
+  const HOST = host || ALIYUN_HOST;
   const timestamp = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   const nonce = crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
   const payload = JSON.stringify(body);
@@ -393,7 +394,7 @@ function aliyunSign(action, body) {
 
   // 参与签名的头：host + x-acs-* ，按字典序
   const canonicalHeaders =
-    'host:' + ALIYUN_HOST + '\n' +
+    'host:' + HOST + '\n' +
     'x-acs-action:' + action + '\n' +
     'x-acs-content-sha256:' + contentSha256 + '\n' +
     'x-acs-date:' + timestamp + '\n' +
@@ -426,7 +427,7 @@ function aliyunSign(action, body) {
     'Signature=' + signature;
 
   return {
-    url: 'https://' + ALIYUN_HOST + '/',
+    url: 'https://' + HOST + '/',
     headers: {
       Authorization: authorization,
       'Content-Type': 'application/json',
@@ -441,8 +442,8 @@ function aliyunSign(action, body) {
 }
 
 /** 调阿里云 OpenAPI，返回解析后的 body（失败抛错，err.aliyunCode 带错误码） */
-async function aliyunCall(action, body) {
-  const signed = aliyunSign(action, body);
+async function aliyunCall(action, body, host) {
+  const signed = aliyunSign(action, body, host);
   const r = await httpsRequest(
     'POST',
     signed.url,
@@ -479,26 +480,19 @@ async function aliyunCall(action, body) {
  * DuplicatePolicy=1 → 覆盖处理，同号重发时旧码自动失效（防重放）。
  * Interval=60 → 与我们自己的 60 秒重发间隔对齐，双保险。
  */
-async function aliyunSendCode(phone) {
-  await aliyunCall('SendSmsVerifyCode', {
-    PhoneNumber: phone,
-    CountryCode: '86',
-    // ⚠️ 短信认证 API 必须传 SchemeName（认证方案名称）——
-    //    方案 = 签名+模板+有效期等打包的配置，在号码认证服务控制台
-    //    「短信认证参数配置 → 方案配置」里查看（赠送方案）。
-    //    空值会报 lc.ASSERT_ERROR（schemeName 非空断言）。
-    ...(ALIYUN_SCHEME_NAME ? { SchemeName: ALIYUN_SCHEME_NAME } : {}),
-    SignName: ALIYUN_SIGN_NAME,
-    TemplateCode: ALIYUN_TEMPLATE_CODE,
-    TemplateParam: JSON.stringify({ code: '##code##', min: String(CODE_TTL_MIN) }),
-    CodeLength: 6,
-    CodeType: 1,
-    ValidTime: CODE_TTL_MIN * 60,
-    DuplicatePolicy: 1,
-    Interval: RESEND_SECONDS,
-    ReturnVerifyCode: true, // 临时诊断：自测端到端，测完改回
+async function aliyunSendCode(phone, code) {
+  // ⚠️ 12-15 改版：弃用 SendSmsVerifyCode（##code## 占位符模式下阿里云自己生成码，
+  //    响应 VerifyCode 与短信实际印出的码不同步——实测朋友收到 866090 而库里是另一个，
+  //    导致所有真码校验失败）。
+  //    改用普通短信 SendSms：我们生成码 → 明文进模板参数 → 短信里印的就是落库的码，完全可控。
+  //    签名/模板用阿里云短信服务的「恒创联众 / 100001」（12-13 实测受理成功）。
+  await aliyunCall('SendSms', {
+    PhoneNumbers: phone,
+    SignName: '恒创联众',
+    TemplateCode: '100001',
+    TemplateParam: JSON.stringify({ code: code, min: String(CODE_TTL_MIN) }),
     OutId: 'moyuquan-' + Date.now(),
-  });
+  }, 'dysmsapi.aliyuncs.com');
 }
 
 /**
