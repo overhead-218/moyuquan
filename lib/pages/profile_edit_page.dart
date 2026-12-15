@@ -105,8 +105,11 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            // 头像编辑区
-            Container(
+            // 头像编辑区（整个卡片可点：头像圈 / 相机钮 / 文字均可触发选图）
+            GestureDetector(
+              onTap: _savingAvatar ? null : _pickAvatar,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
                 color: _kSurface,
@@ -185,6 +188,7 @@ class _ProfileEditPageState extends State<ProfileEditPage> {
                   ),
                 ],
               ),
+            ),
             ),
             const SizedBox(height: 16),
             // 基本信息表单
